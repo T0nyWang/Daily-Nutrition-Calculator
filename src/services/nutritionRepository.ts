@@ -61,10 +61,15 @@ export async function loadDailyLog(uid: string, date: string): Promise<DailyLog 
 }
 
 export async function saveDailyLog(uid: string, log: DailyLog) {
+  const logDocument = getDailyLogDocument(uid, log.date)
+  const snapshot = await getDoc(logDocument)
+  const shouldSetCreatedAt = !snapshot.exists() || !snapshot.data().createdAt
+
   await setDoc(
-    getDailyLogDocument(uid, log.date),
+    logDocument,
     {
       ...log,
+      ...(shouldSetCreatedAt ? { createdAt: serverTimestamp() } : {}),
       updatedAt: serverTimestamp(),
     },
     { merge: true },
