@@ -1,4 +1,4 @@
-import { nextTick, ref } from 'vue'
+import { effectScope, nextTick, ref, type EffectScope } from 'vue'
 import { createPinia, defineStore, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -61,6 +61,19 @@ async function flushAsync() {
 }
 
 describe('nutrition store sync behavior', () => {
+  let activeStore: ReturnType<typeof useNutritionStore> | null = null
+  let activeScope: EffectScope | null = null
+
+  function createSyncedStore() {
+    const store = useNutritionStore()
+    activeScope = effectScope()
+    activeScope.run(() => {
+      store.initializeUserDataSync()
+    })
+    activeStore = store
+    return store
+  }
+
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-06-15T12:00:00'))
@@ -86,12 +99,15 @@ describe('nutrition store sync behavior', () => {
   })
 
   afterEach(() => {
+    activeScope?.stop()
+    activeScope = null
+    activeStore?.$dispose()
+    activeStore = null
     vi.useRealTimers()
   })
 
   it('does not call saveDailyLog when loading an empty date', async () => {
-    const store = useNutritionStore()
-    store.initializeUserDataSync()
+    createSyncedStore()
     mockCurrentUser.value = { uid: 'user-1' }
 
     await flushAsync()
@@ -125,8 +141,7 @@ describe('nutrition store sync behavior', () => {
       return null
     })
 
-    const store = useNutritionStore()
-    store.initializeUserDataSync()
+    const store = createSyncedStore()
     mockCurrentUser.value = { uid: 'user-1' }
     await flushAsync()
 
@@ -145,8 +160,7 @@ describe('nutrition store sync behavior', () => {
   })
 
   it('tracks isNew for saveDailyLog and syncs globalTargets when user edits currentTargets', async () => {
-    const store = useNutritionStore()
-    store.initializeUserDataSync()
+    const store = createSyncedStore()
     mockCurrentUser.value = { uid: 'user-1' }
     await flushAsync()
 
@@ -193,8 +207,7 @@ describe('nutrition store sync behavior', () => {
       return null
     })
 
-    const store = useNutritionStore()
-    store.initializeUserDataSync()
+    const store = createSyncedStore()
     mockCurrentUser.value = { uid: 'user-1' }
     await flushAsync()
 
@@ -222,8 +235,7 @@ describe('nutrition store sync behavior', () => {
   })
 
   it('saves quick meal entries without modifying customFoods', async () => {
-    const store = useNutritionStore()
-    store.initializeUserDataSync()
+    const store = createSyncedStore()
     mockCurrentUser.value = { uid: 'user-1' }
     await flushAsync()
 
@@ -294,8 +306,7 @@ describe('nutrition store sync behavior', () => {
       return null
     })
 
-    const store = useNutritionStore()
-    store.initializeUserDataSync()
+    const store = createSyncedStore()
     mockCurrentUser.value = { uid: 'user-1' }
     await flushAsync()
 
@@ -312,8 +323,7 @@ describe('nutrition store sync behavior', () => {
   })
 
   it('syncs profile weight only when updating today and applies macro presets', async () => {
-    const store = useNutritionStore()
-    store.initializeUserDataSync()
+    const store = createSyncedStore()
     mockCurrentUser.value = { uid: 'user-1' }
     await flushAsync()
 
@@ -366,13 +376,46 @@ describe('nutrition store sync behavior', () => {
       },
     ])
 
-    const store = useNutritionStore()
-    store.initializeUserDataSync()
+    const store = createSyncedStore()
     mockCurrentUser.value = { uid: 'user-1' }
     await flushAsync()
 
     expect(mockLoadDailyLogsInRange).toHaveBeenCalledWith('user-1', '2026-05-17', '2026-06-15')
     expect(store.recordedDateSet.has('2026-06-12')).toBe(true)
     expect(store.recordedDateSet.has('2026-06-13')).toBe(false)
+  })
+
+  it('skips duplicate range requests covered by in-flight or loaded ranges', async () => {
+    let resolveRange!: (logs: DailyLog[]) => void
+    const pendingPromise = new Promise<DailyLog[]>((resolve) => {
+      resolveRange = resolve
+    })
+    mockLoadDailyLogsInRange.mockReturnValue(pendingPromise)
+
+    const store = createSyncedStore()
+    mockCurrentUser.value = { uid: 'user-1' }
+    await flushAsync()
+
+    // While 30-day range (2026-05-17 ~ 2026-06-15) is still in flight, a 7-day sub-range is skipped
+    const subRangeWhilePending = store.loadHistoryRange('2026-06-09', '2026-06-15')
+    await flushAsync()
+    expect(mockLoadDailyLogsInRange).toHaveBeenCalledTimes(1)
+
+    resolveRange([
+      {
+        date: '2026-05-20',
+        targets: { ...globalTargetsFixture },
+        entriesByMeal: { breakfast: [], lunch: [], dinner: [], snack: [], lateNight: [] },
+        weightKg: 70.1,
+      },
+    ])
+    await subRangeWhilePending
+    await flushAsync()
+
+    expect(store.recordedDateSet.has('2026-05-20')).toBe(true)
+
+    // Once loaded, requesting a covered sub-range again does not trigger a new Firestore query
+    await store.loadHistoryRange('2026-06-09', '2026-06-15')
+    expect(mockLoadDailyLogsInRange).toHaveBeenCalledTimes(1)
   })
 })

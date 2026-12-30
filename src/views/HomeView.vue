@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { defineAsyncComponent, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import AuthPanel from '../components/auth/AuthPanel.vue'
@@ -12,7 +12,8 @@ import HeroPanel from '../components/nutrition/HeroPanel.vue'
 import MealsPanel from '../components/nutrition/MealsPanel.vue'
 import ProfilePanel from '../components/nutrition/ProfilePanel.vue'
 import SummaryPanel from '../components/nutrition/SummaryPanel.vue'
-import TrendPanel from '../components/nutrition/TrendPanel.vue'
+
+const TrendPanel = defineAsyncComponent(() => import('../components/nutrition/TrendPanel.vue'))
 import { useAuthStore, useNutritionStore } from '../stores'
 import type { FoodReference, FoodSource, MealEntry, MealKey } from '../types/nutrition'
 

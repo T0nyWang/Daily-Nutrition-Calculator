@@ -251,7 +251,17 @@ export const useNutritionStore = defineStore('nutrition', () => {
   let dailyLogLoadRequestId = 0
   let dailyLogLoadRequestIdsByDate: Record<string, number> = {}
   let customFoodsLoadRequestId = 0
-  let historyLoadRequestId = 0
+  let historySessionVersion = 0
+  let activeHistoryRequests = 0
+  const loadedHistoryRanges: Array<{ startDate: string; endDate: string }> = []
+  const pendingHistoryRanges: Array<{ startDate: string; endDate: string }> = []
+
+  function isHistoryRangeCovered(startDate: string, endDate: string) {
+    return (
+      loadedHistoryRanges.some((range) => range.startDate <= startDate && range.endDate >= endDate) ||
+      pendingHistoryRanges.some((range) => range.startDate <= startDate && range.endDate >= endDate)
+    )
+  }
 
   function isCurrentUser(uid: string) {
     return useAuthStore().currentUser?.uid === uid
@@ -300,7 +310,10 @@ export const useNutritionStore = defineStore('nutrition', () => {
     dailyLogLoadRequestId += 1
     dailyLogLoadRequestIdsByDate = {}
     customFoodsLoadRequestId += 1
-    historyLoadRequestId += 1
+    historySessionVersion += 1
+    activeHistoryRequests = 0
+    loadedHistoryRanges.length = 0
+    pendingHistoryRanges.length = 0
 
     clearUserSettingsSaveTimer()
     clearDailyLogSaveTimer()
@@ -540,19 +553,21 @@ export const useNutritionStore = defineStore('nutrition', () => {
   async function loadHistoryRange(startDate: string, endDate: string) {
     const uid = useAuthStore().currentUser?.uid
 
-    if (!uid) {
+    if (!uid || isHistoryRangeCovered(startDate, endDate)) {
       return
     }
 
-    const requestId = historyLoadRequestId + 1
-    historyLoadRequestId = requestId
+    const sessionVersion = historySessionVersion
+    const pendingEntry = { startDate, endDate }
+    pendingHistoryRanges.push(pendingEntry)
+    activeHistoryRequests += 1
     historyLoading.value = true
     historyError.value = ''
 
     try {
       const remoteLogs = await loadDailyLogsInRange(uid, startDate, endDate)
 
-      if (!isCurrentUser(uid) || requestId !== historyLoadRequestId) {
+      if (!isCurrentUser(uid) || sessionVersion !== historySessionVersion) {
         return
       }
 
@@ -566,13 +581,20 @@ export const useNutritionStore = defineStore('nutrition', () => {
       }
 
       historyLogs.value = nextHistory
+      loadedHistoryRanges.push({ startDate, endDate })
     } catch (error) {
-      if (isCurrentUser(uid) && requestId === historyLoadRequestId) {
+      if (isCurrentUser(uid) && sessionVersion === historySessionVersion) {
         historyError.value = appendErrorDetail('歷史趨勢讀取失敗，請確認 Firestore 規則或網路狀態', error)
       }
     } finally {
-      if (isCurrentUser(uid) && requestId === historyLoadRequestId) {
-        historyLoading.value = false
+      const pendingIndex = pendingHistoryRanges.indexOf(pendingEntry)
+      if (pendingIndex >= 0) {
+        pendingHistoryRanges.splice(pendingIndex, 1)
+      }
+
+      if (sessionVersion === historySessionVersion) {
+        activeHistoryRequests = Math.max(0, activeHistoryRequests - 1)
+        historyLoading.value = activeHistoryRequests > 0
       }
     }
   }
