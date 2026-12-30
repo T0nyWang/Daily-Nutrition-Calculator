@@ -8,7 +8,7 @@ import {
   type User,
 } from 'firebase/auth'
 
-import { auth } from '../services/firebase'
+import { auth, firebaseConfigError, isFirebaseConfigured } from '../services/firebase'
 
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
   'auth/invalid-email': '請輸入有效的電子郵件',
@@ -41,6 +41,12 @@ export const useAuthStore = defineStore('auth', () => {
       return
     }
 
+    if (!isFirebaseConfigured || !auth) {
+      authError.value = firebaseConfigError
+      authLoading.value = false
+      return
+    }
+
     authLoading.value = true
     unsubscribeAuth = onAuthStateChanged(
       auth,
@@ -58,6 +64,11 @@ export const useAuthStore = defineStore('auth', () => {
   async function signInWithEmail(email: string, password: string) {
     authError.value = ''
 
+    if (!auth) {
+      authError.value = firebaseConfigError
+      throw new Error(firebaseConfigError)
+    }
+
     try {
       await signInWithEmailAndPassword(auth, email, password)
     } catch (error) {
@@ -69,6 +80,11 @@ export const useAuthStore = defineStore('auth', () => {
   async function sendPasswordReset(email: string) {
     authError.value = ''
 
+    if (!auth) {
+      authError.value = firebaseConfigError
+      throw new Error(firebaseConfigError)
+    }
+
     try {
       await sendPasswordResetEmail(auth, email)
     } catch (error) {
@@ -79,6 +95,11 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function signOut() {
     authError.value = ''
+
+    if (!auth) {
+      return
+    }
+
     await firebaseSignOut(auth)
   }
 
