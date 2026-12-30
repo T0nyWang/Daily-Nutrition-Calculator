@@ -7,6 +7,7 @@ import { formatNumber } from '../../utils/nutrition'
 
 const nutritionStore = useNutritionStore()
 const { bmr, profile, tdee } = storeToRefs(nutritionStore)
+const sexOptions = SEX_OPTIONS.map((option) => ({ ...option }))
 </script>
 
 <template>
@@ -21,7 +22,7 @@ const { bmr, profile, tdee } = storeToRefs(nutritionStore)
     <el-form label-position="top" class="stack-form">
       <div class="form-grid form-grid-5">
         <el-form-item label="性別">
-          <el-segmented v-model="profile.sex" :options="SEX_OPTIONS" block />
+          <el-segmented v-model="profile.sex" :options="sexOptions" block />
         </el-form-item>
 
         <el-form-item label="年齡">

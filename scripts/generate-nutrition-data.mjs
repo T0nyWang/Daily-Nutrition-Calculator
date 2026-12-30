@@ -41,10 +41,7 @@ function firstFiniteValue(row, columns) {
 }
 
 function buildSearchText(record) {
-  return [record.name, record.alias, record.description, record.category]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase()
+  return [record.name, record.alias, record.description, record.category].filter(Boolean).join(' ').toLowerCase()
 }
 
 async function main() {
@@ -89,7 +86,7 @@ async function main() {
     .filter(Boolean)
 
   await fs.mkdir(outputDir, { recursive: true })
-  await fs.writeFile(outputPath, JSON.stringify(foods, null, 2), 'utf8')
+  await fs.writeFile(outputPath, JSON.stringify(foods), 'utf8')
 
   console.log(`Generated ${foods.length} foods -> ${path.relative(projectRoot, outputPath)}`)
 }

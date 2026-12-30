@@ -2,6 +2,7 @@
 import { computed, reactive } from 'vue'
 import { ElMessage } from 'element-plus'
 
+import { MEAL_DEFINITIONS } from '../../constants/nutrition'
 import { useNutritionStore } from '../../stores'
 import type { FoodReference, MealEntry } from '../../types/nutrition'
 
@@ -21,21 +22,12 @@ const deleteDialogTitle = computed(() => {
 })
 
 const deleteDialogSubject = computed(() => {
-  return deleteDialog.type === 'entry' ? deleteDialog.entry?.foodNameSnapshot ?? '' : deleteDialog.food?.name ?? ''
+  return deleteDialog.type === 'entry' ? (deleteDialog.entry?.foodNameSnapshot ?? '') : (deleteDialog.food?.name ?? '')
 })
 
 const deleteDialogDescription = computed(() => {
   if (deleteDialog.type === 'entry' && deleteDialog.entry) {
-    const mealLabel =
-      deleteDialog.entry.meal === 'breakfast'
-        ? '早餐'
-        : deleteDialog.entry.meal === 'lunch'
-          ? '午餐'
-          : deleteDialog.entry.meal === 'dinner'
-            ? '晚餐'
-            : deleteDialog.entry.meal === 'snack'
-              ? '點心'
-              : '宵夜'
+    const mealLabel = MEAL_DEFINITIONS.find((item) => item.key === deleteDialog.entry?.meal)?.label ?? ''
 
     return `這筆資料會從「${mealLabel}」移除，刪除後將不會保留在當日紀錄中。`
   }
