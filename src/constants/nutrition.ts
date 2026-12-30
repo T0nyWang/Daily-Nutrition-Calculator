@@ -1,10 +1,4 @@
-import type {
-  ActivityLevel,
-  DailyTargets,
-  MealDefinition,
-  MealKey,
-  UserProfile,
-} from '../types/nutrition'
+import type { ActivityLevel, DailyTargets, MealDefinition, MealKey, UserProfile } from '../types/nutrition'
 
 export const ACTIVITY_MULTIPLIERS: Record<ActivityLevel, number> = {
   sedentary: 1.2,

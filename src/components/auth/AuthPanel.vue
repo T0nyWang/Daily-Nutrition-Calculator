@@ -121,14 +121,7 @@ async function handleSignOut() {
     </template>
 
     <template v-else-if="!compact">
-      <el-alert
-        v-if="authError"
-        :title="authError"
-        type="error"
-        :closable="false"
-        show-icon
-        class="section-alert"
-      />
+      <el-alert v-if="authError" :title="authError" type="error" :closable="false" show-icon class="section-alert" />
 
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" class="stack-form auth-form">
         <div class="form-grid form-grid-2">

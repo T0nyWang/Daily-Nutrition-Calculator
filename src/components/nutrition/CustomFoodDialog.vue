@@ -147,7 +147,12 @@ defineExpose({
               </el-form-item>
 
               <el-form-item :label="`參考基準 (${customFoodDialog.referenceUnit})`">
-                <el-input-number v-model="customFoodDialog.referenceGrams" :min="1" :step="10" controls-position="right" />
+                <el-input-number
+                  v-model="customFoodDialog.referenceGrams"
+                  :min="1"
+                  :step="10"
+                  controls-position="right"
+                />
               </el-form-item>
             </div>
 

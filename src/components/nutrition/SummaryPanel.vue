@@ -95,7 +95,17 @@ function formatActualValue(row: SummaryRow) {
         </el-table-column>
         <el-table-column label="差值" min-width="140">
           <template #default="{ row }">
-            <el-tag :type="row.difference === null ? 'info' : row.difference > 0 ? 'danger' : row.difference < 0 ? 'success' : 'info'">
+            <el-tag
+              :type="
+                row.difference === null
+                  ? 'info'
+                  : row.difference > 0
+                    ? 'danger'
+                    : row.difference < 0
+                      ? 'success'
+                      : 'info'
+              "
+            >
               {{
                 row.difference === null
                   ? '—'

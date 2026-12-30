@@ -51,7 +51,9 @@ const dateLabel = computed(() => {
           <span>今日總熱量</span>
           <small>
             目標
-            {{ effectiveCalorieTarget === null ? '請先完成基本資料' : `${formatNumber(effectiveCalorieTarget, 0)} kcal` }}
+            {{
+              effectiveCalorieTarget === null ? '請先完成基本資料' : `${formatNumber(effectiveCalorieTarget, 0)} kcal`
+            }}
           </small>
         </div>
         <strong>{{ formatNumber(totals.calories, 0) }} kcal</strong>
@@ -94,7 +96,7 @@ const dateLabel = computed(() => {
 
 .hero-copy h1 {
   margin: 0;
-  font-family: "Georgia", "Times New Roman", serif;
+  font-family: 'Georgia', 'Times New Roman', serif;
   letter-spacing: -0.02em;
   font-size: clamp(2.25rem, 4.5vw, 4rem);
   line-height: 1;
