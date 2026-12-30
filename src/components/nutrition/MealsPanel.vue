@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { storeToRefs } from 'pinia'
-import type { SummaryMethod } from 'element-plus'
+import { ElMessage, type SummaryMethod } from 'element-plus'
 
 import { MEAL_DEFINITIONS } from '../../constants/nutrition'
 import { useNutritionStore } from '../../stores'
@@ -15,6 +16,42 @@ const emit = defineEmits<{
 
 const nutritionStore = useNutritionStore()
 const { databaseError, databaseFoods, databaseLoading, entriesByMeal, mealTotals } = storeToRefs(nutritionStore)
+const copyingMeal = ref<MealKey | null>(null)
+
+function getSourceLabel(source: FoodSource) {
+  if (source === 'database') {
+    return '資料庫'
+  }
+
+  if (source === 'custom') {
+    return '自訂'
+  }
+
+  return '臨時'
+}
+
+function formatEntryMeta(entry: MealEntry) {
+  const sourceLabel = getSourceLabel(entry.source)
+  return entry.grams > 0 ? `${sourceLabel} · ${getEntryMeasurementUnit(entry)}` : sourceLabel
+}
+
+async function handleCopyPreviousDay(meal: MealKey) {
+  copyingMeal.value = meal
+
+  try {
+    const copiedCount = await nutritionStore.copyPreviousDayMeal(meal)
+    if (copiedCount === 0) {
+      ElMessage.info('前一天此餐沒有紀錄')
+      return
+    }
+
+    ElMessage.success(`已複製前一天 ${copiedCount} 項餐點`)
+  } catch {
+    ElMessage.error('讀取前一天紀錄失敗，請稍後再試')
+  } finally {
+    copyingMeal.value = null
+  }
+}
 
 function getMealTableSummary(meal: MealKey) {
   const totals = mealTotals.value[meal]
@@ -71,6 +108,10 @@ function getMealTableSummaryMethod(meal: MealKey): SummaryMethod<MealEntry> {
               從資料庫新增
             </el-button>
             <el-button @click="emit('create-entry', { meal: meal.key, source: 'custom' })">從自訂食物新增</el-button>
+            <el-button @click="emit('create-entry', { meal: meal.key, source: 'quick' })">臨時新增</el-button>
+            <el-button plain :loading="copyingMeal === meal.key" @click="handleCopyPreviousDay(meal.key)">
+              複製昨日
+            </el-button>
           </div>
         </div>
 
@@ -87,12 +128,14 @@ function getMealTableSummaryMethod(meal: MealKey): SummaryMethod<MealEntry> {
               <template #default="{ row }">
                 <div class="table-name-cell">
                   <strong>{{ row.foodNameSnapshot }}</strong>
-                  <span>{{ `${row.source === 'database' ? '資料庫' : '自訂'} · ${getEntryMeasurementUnit(row)}` }}</span>
+                  <span>{{ formatEntryMeta(row) }}</span>
                 </div>
               </template>
             </el-table-column>
             <el-table-column prop="grams" label="份量" width="110">
-              <template #default="{ row }">{{ formatNumber(row.grams, 0) }} {{ getEntryMeasurementUnit(row) }}</template>
+              <template #default="{ row }">{{
+                row.grams > 0 ? `${formatNumber(row.grams, 0)} ${getEntryMeasurementUnit(row)}` : '—'
+              }}</template>
             </el-table-column>
             <el-table-column label="蛋白質" width="110">
               <template #default="{ row }">{{ formatNumber(row.nutrition.protein) }} g</template>
@@ -150,7 +193,7 @@ function getMealTableSummaryMethod(meal: MealKey): SummaryMethod<MealEntry> {
 
 .meal-header h3 {
   margin: 0;
-  font-family: "Georgia", "Times New Roman", serif;
+  font-family: 'Georgia', 'Times New Roman', serif;
   letter-spacing: -0.02em;
 }
 

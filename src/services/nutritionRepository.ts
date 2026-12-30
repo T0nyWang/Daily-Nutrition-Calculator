@@ -1,6 +1,18 @@
-import { collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc } from 'firebase/firestore'
+import {
+  collection,
+  deleteDoc,
+  doc,
+  documentId,
+  getDoc,
+  getDocs,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+  type Firestore,
+} from 'firebase/firestore'
 
-import { db } from './firebase'
+import { db, firebaseConfigError } from './firebase'
 import type { DailyLog, DailyTargets, FoodReference, UserProfile } from '../types/nutrition'
 
 export interface UserSettings {
@@ -8,20 +20,33 @@ export interface UserSettings {
   globalTargets?: DailyTargets
 }
 
+export interface LoadedDailyLog {
+  log: DailyLog
+  hasCreatedAt: boolean
+}
+
+function requireDb(): Firestore {
+  if (!db) {
+    throw new Error(firebaseConfigError || 'Firebase 尚未完成設定')
+  }
+
+  return db
+}
+
 function getUserDocument(uid: string) {
-  return doc(db, 'users', uid)
+  return doc(requireDb(), 'users', uid)
 }
 
 function getDailyLogDocument(uid: string, date: string) {
-  return doc(db, 'users', uid, 'dailyLogs', date)
+  return doc(requireDb(), 'users', uid, 'dailyLogs', date)
 }
 
 function getCustomFoodsCollection(uid: string) {
-  return collection(db, 'users', uid, 'customFoods')
+  return collection(requireDb(), 'users', uid, 'customFoods')
 }
 
 function getCustomFoodDocument(uid: string, foodId: string) {
-  return doc(db, 'users', uid, 'customFoods', foodId)
+  return doc(requireDb(), 'users', uid, 'customFoods', foodId)
 }
 
 export async function loadUserSettings(uid: string): Promise<UserSettings | null> {
@@ -50,30 +75,48 @@ export async function saveUserSettings(uid: string, settings: Required<UserSetti
   )
 }
 
-export async function loadDailyLog(uid: string, date: string): Promise<DailyLog | null> {
+export async function loadDailyLog(uid: string, date: string): Promise<LoadedDailyLog | null> {
   const snapshot = await getDoc(getDailyLogDocument(uid, date))
 
   if (!snapshot.exists()) {
     return null
   }
 
-  return snapshot.data() as DailyLog
+  const data = snapshot.data()
+
+  return {
+    log: data as DailyLog,
+    hasCreatedAt: Boolean(data.createdAt),
+  }
 }
 
-export async function saveDailyLog(uid: string, log: DailyLog) {
-  const logDocument = getDailyLogDocument(uid, log.date)
-  const snapshot = await getDoc(logDocument)
-  const shouldSetCreatedAt = !snapshot.exists() || !snapshot.data().createdAt
-
+export async function saveDailyLog(uid: string, log: DailyLog, options?: { isNew?: boolean }) {
   await setDoc(
-    logDocument,
+    getDailyLogDocument(uid, log.date),
     {
       ...log,
-      ...(shouldSetCreatedAt ? { createdAt: serverTimestamp() } : {}),
+      ...(options?.isNew ? { createdAt: serverTimestamp() } : {}),
       updatedAt: serverTimestamp(),
     },
     { merge: true },
   )
+}
+
+export async function loadDailyLogsInRange(uid: string, startDate: string, endDate: string): Promise<DailyLog[]> {
+  const logsQuery = query(
+    collection(requireDb(), 'users', uid, 'dailyLogs'),
+    where(documentId(), '>=', startDate),
+    where(documentId(), '<=', endDate),
+  )
+  const snapshot = await getDocs(logsQuery)
+
+  return snapshot.docs.map((docSnap) => {
+    const data = docSnap.data() as DailyLog
+    return {
+      ...data,
+      date: data.date || docSnap.id,
+    }
+  })
 }
 
 export async function loadCustomFoods(uid: string): Promise<FoodReference[]> {

@@ -6,6 +6,7 @@ import {
   deleteCustomFood as deleteRemoteCustomFood,
   loadCustomFoods,
   loadDailyLog,
+  loadDailyLogsInRange,
   loadUserSettings,
   saveCustomFood as saveRemoteCustomFood,
   saveDailyLog,
@@ -21,7 +22,9 @@ import type {
   MealEntry,
   MealKey,
   MeasurementUnit,
+  NutritionGoalPreset,
   NutritionValues,
+  QuickMealEntryInput,
   Sex,
   SummaryRow,
   UserProfile,
@@ -29,13 +32,17 @@ import type {
 import { shiftDateKey, todayDateKey } from '../utils/date'
 import {
   calculateBmr,
+  calculateCaloriesFromMacros,
+  calculateMacroPresetTargets,
   calculateNutritionFromFood,
   calculateTdee,
   cloneTargets,
   createDailyLog,
   getMealTotals,
   getSummaryRows,
+  hasDailyLogRecord,
   normalizeCustomFood,
+  roundNumber,
   sumNutritionValues,
 } from '../utils/nutrition'
 import { useAuthStore } from './auth'
@@ -50,7 +57,7 @@ interface SaveMealEntryPayload {
 const SEX_VALUES: Sex[] = ['male', 'female']
 const ACTIVITY_LEVEL_VALUES: ActivityLevel[] = ['sedentary', 'light', 'moderate', 'active', 'veryActive']
 const CALORIE_MODE_VALUES: DailyTargets['calorieMode'][] = ['tdee', 'custom']
-const FOOD_SOURCE_VALUES: FoodSource[] = ['database', 'custom']
+const FOOD_SOURCE_VALUES: FoodSource[] = ['database', 'custom', 'quick']
 const MEASUREMENT_UNIT_VALUES: MeasurementUnit[] = ['g', 'ml']
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -165,11 +172,16 @@ function normalizeEntriesByMeal(value: unknown): Record<MealKey, MealEntry[]> {
 
 function normalizeDailyLog(value: unknown, dateKey: string): DailyLog {
   const record = isRecord(value) ? value : {}
+  const weightKg =
+    typeof record.weightKg === 'number' && Number.isFinite(record.weightKg) && record.weightKg > 0
+      ? roundNumber(record.weightKg, 1)
+      : null
 
   return {
     date: typeof record.date === 'string' && record.date ? record.date : dateKey,
     targets: normalizeTargets(record.targets),
     entriesByMeal: normalizeEntriesByMeal(record.entriesByMeal),
+    weightKg,
   }
 }
 
@@ -204,15 +216,16 @@ function normalizeCustomFoods(value: unknown): FoodReference[] {
     return []
   }
 
-  return value
-    .map((food) => normalizeFoodReference(food))
-    .filter((food): food is FoodReference => food !== null)
+  return value.map((food) => normalizeFoodReference(food)).filter((food): food is FoodReference => food !== null)
 }
 
 export const useNutritionStore = defineStore('nutrition', () => {
   const profile = ref(normalizeProfile(DEFAULT_PROFILE))
   const globalTargets = ref(normalizeTargets(DEFAULT_TARGETS))
   const dailyLogs = ref<Record<string, DailyLog>>({})
+  const historyLogs = ref<Record<string, DailyLog>>({})
+  const historyLoading = ref(false)
+  const historyError = ref('')
   const customFoods = ref<FoodReference[]>([])
   const databaseFoods = ref<FoodReference[]>([])
   const databaseLoading = ref(false)
@@ -227,15 +240,18 @@ export const useNutritionStore = defineStore('nutrition', () => {
   const userSettingsReady = ref(false)
   const dailyLogReadyDate = ref('')
   const customFoodsReady = ref(false)
+  const persistedDailyLogDates = new Set<string>()
   let userDataSyncInitialized = false
   let applyingRemoteUserSettings = false
   let applyingRemoteDailyLog = false
   let userSettingsSaveTimer: ReturnType<typeof setTimeout> | null = null
   let dailyLogSaveTimer: ReturnType<typeof setTimeout> | null = null
+  let pendingDailyLogSave: { uid: string; dateKey: string } | null = null
   let userSettingsLoadRequestId = 0
   let dailyLogLoadRequestId = 0
   let dailyLogLoadRequestIdsByDate: Record<string, number> = {}
   let customFoodsLoadRequestId = 0
+  let historyLoadRequestId = 0
 
   function isCurrentUser(uid: string) {
     return useAuthStore().currentUser?.uid === uid
@@ -271,12 +287,12 @@ export const useNutritionStore = defineStore('nutrition', () => {
   }
 
   function clearDailyLogSaveTimer() {
-    if (!dailyLogSaveTimer) {
-      return
+    if (dailyLogSaveTimer) {
+      clearTimeout(dailyLogSaveTimer)
+      dailyLogSaveTimer = null
     }
 
-    clearTimeout(dailyLogSaveTimer)
-    dailyLogSaveTimer = null
+    pendingDailyLogSave = null
   }
 
   function resetUserNutritionState() {
@@ -284,9 +300,11 @@ export const useNutritionStore = defineStore('nutrition', () => {
     dailyLogLoadRequestId += 1
     dailyLogLoadRequestIdsByDate = {}
     customFoodsLoadRequestId += 1
+    historyLoadRequestId += 1
 
     clearUserSettingsSaveTimer()
     clearDailyLogSaveTimer()
+    persistedDailyLogDates.clear()
 
     applyingRemoteUserSettings = false
     applyingRemoteDailyLog = false
@@ -295,13 +313,16 @@ export const useNutritionStore = defineStore('nutrition', () => {
     customFoodsReady.value = false
     userSettingsLoading.value = false
     dailyLogLoading.value = false
+    historyLoading.value = false
     customFoodsLoading.value = false
     userSettingsError.value = ''
     dailyLogError.value = ''
+    historyError.value = ''
     customFoodsError.value = ''
     profile.value = normalizeProfile(DEFAULT_PROFILE)
     globalTargets.value = normalizeTargets(DEFAULT_TARGETS)
     dailyLogs.value = {}
+    historyLogs.value = {}
     customFoods.value = []
     ensureDailyLog(selectedDate.value)
   }
@@ -336,6 +357,37 @@ export const useNutritionStore = defineStore('nutrition', () => {
     }, 600)
   }
 
+  async function persistDailyLog(uid: string, dateKey: string) {
+    const isNew = !persistedDailyLogDates.has(dateKey)
+
+    try {
+      await saveDailyLog(uid, ensureDailyLog(dateKey), { isNew })
+      if (isCurrentUser(uid)) {
+        persistedDailyLogDates.add(dateKey)
+        if (selectedDate.value === dateKey) {
+          dailyLogError.value = ''
+        }
+      }
+    } catch {
+      if (isCurrentUser(uid) && selectedDate.value === dateKey) {
+        dailyLogError.value = '每日紀錄同步失敗，請稍後再試'
+      }
+    }
+  }
+
+  function flushPendingDailyLogSave() {
+    if (!pendingDailyLogSave) {
+      return
+    }
+
+    const { uid, dateKey } = pendingDailyLogSave
+    clearDailyLogSaveTimer()
+
+    if (isCurrentUser(uid)) {
+      void persistDailyLog(uid, dateKey)
+    }
+  }
+
   function scheduleSaveCurrentDailyLog() {
     const authStore = useAuthStore()
     const uid = authStore.currentUser?.uid
@@ -346,21 +398,16 @@ export const useNutritionStore = defineStore('nutrition', () => {
     }
 
     clearDailyLogSaveTimer()
+    pendingDailyLogSave = { uid, dateKey }
     dailyLogSaveTimer = setTimeout(async () => {
-      if (!isCurrentUser(uid) || selectedDate.value !== dateKey) {
+      pendingDailyLogSave = null
+      dailyLogSaveTimer = null
+
+      if (!isCurrentUser(uid)) {
         return
       }
 
-      try {
-        await saveDailyLog(uid, ensureDailyLog(dateKey))
-        if (isCurrentUser(uid) && selectedDate.value === dateKey) {
-          dailyLogError.value = ''
-        }
-      } catch {
-        if (isCurrentUser(uid) && selectedDate.value === dateKey) {
-          dailyLogError.value = '每日紀錄同步失敗，請稍後再試'
-        }
-      }
+      await persistDailyLog(uid, dateKey)
     }, 600)
   }
 
@@ -423,13 +470,19 @@ export const useNutritionStore = defineStore('nutrition', () => {
     dailyLogReadyDate.value = ''
 
     try {
-      const remoteLog = await loadDailyLog(uid, dateKey)
+      const remoteResult = await loadDailyLog(uid, dateKey)
 
       if (!isCurrentDailyLogRequest(uid, dateKey, requestId)) {
         return
       }
 
-      const nextLog = remoteLog ? normalizeDailyLog(remoteLog, dateKey) : createDailyLog(dateKey, globalTargets.value)
+      if (remoteResult?.hasCreatedAt) {
+        persistedDailyLogDates.add(dateKey)
+      }
+
+      const nextLog = remoteResult
+        ? normalizeDailyLog(remoteResult.log, dateKey)
+        : createDailyLog(dateKey, globalTargets.value)
       applyingRemoteDailyLog = true
       dailyLogs.value = {
         ...dailyLogs.value,
@@ -440,10 +493,6 @@ export const useNutritionStore = defineStore('nutrition', () => {
 
       if (selectedDate.value === dateKey && isCurrentDailyLogRequest(uid, dateKey, requestId)) {
         dailyLogReadyDate.value = dateKey
-      }
-
-      if (!remoteLog && isCurrentDailyLogRequest(uid, dateKey, requestId)) {
-        await saveDailyLog(uid, nextLog)
       }
     } catch (error) {
       if (selectedDate.value === dateKey && isCurrentDailyLogRequest(uid, dateKey, requestId)) {
@@ -477,10 +526,6 @@ export const useNutritionStore = defineStore('nutrition', () => {
 
       await nextTick()
       customFoodsReady.value = true
-
-      if (!remoteFoods.length && customFoods.value.length && isCurrentUser(uid) && requestId === customFoodsLoadRequestId) {
-        await Promise.all(customFoods.value.map((food) => saveRemoteCustomFood(uid, food)))
-      }
     } catch (error) {
       if (isCurrentUser(uid) && requestId === customFoodsLoadRequestId) {
         customFoodsError.value = appendErrorDetail('自訂食物讀取失敗，請確認 Firestore 規則或網路狀態', error)
@@ -488,6 +533,46 @@ export const useNutritionStore = defineStore('nutrition', () => {
     } finally {
       if (isCurrentUser(uid) && requestId === customFoodsLoadRequestId) {
         customFoodsLoading.value = false
+      }
+    }
+  }
+
+  async function loadHistoryRange(startDate: string, endDate: string) {
+    const uid = useAuthStore().currentUser?.uid
+
+    if (!uid) {
+      return
+    }
+
+    const requestId = historyLoadRequestId + 1
+    historyLoadRequestId = requestId
+    historyLoading.value = true
+    historyError.value = ''
+
+    try {
+      const remoteLogs = await loadDailyLogsInRange(uid, startDate, endDate)
+
+      if (!isCurrentUser(uid) || requestId !== historyLoadRequestId) {
+        return
+      }
+
+      const nextHistory = { ...historyLogs.value }
+      for (const rawLog of remoteLogs) {
+        if (!rawLog.date) {
+          continue
+        }
+
+        nextHistory[rawLog.date] = normalizeDailyLog(rawLog, rawLog.date)
+      }
+
+      historyLogs.value = nextHistory
+    } catch (error) {
+      if (isCurrentUser(uid) && requestId === historyLoadRequestId) {
+        historyError.value = appendErrorDetail('歷史趨勢讀取失敗，請確認 Firestore 規則或網路狀態', error)
+      }
+    } finally {
+      if (isCurrentUser(uid) && requestId === historyLoadRequestId) {
+        historyLoading.value = false
       }
     }
   }
@@ -504,6 +589,11 @@ export const useNutritionStore = defineStore('nutrition', () => {
     }
 
     await loadRemoteDailyLog(uid, selectedDate.value)
+    if (!isCurrentUser(uid)) {
+      return
+    }
+
+    void loadHistoryRange(shiftDateKey(selectedDate.value, -29), selectedDate.value)
   }
 
   function initializeUserDataSync() {
@@ -529,10 +619,24 @@ export const useNutritionStore = defineStore('nutrition', () => {
     )
   }
 
-  const currentLog = computed(() =>
-    dailyLogs.value[selectedDate.value] ?? createDailyLog(selectedDate.value, globalTargets.value),
+  const currentLog = computed(
+    () => dailyLogs.value[selectedDate.value] ?? createDailyLog(selectedDate.value, globalTargets.value),
   )
+  const mergedLogsByDate = computed<Record<string, DailyLog>>(() => ({
+    ...historyLogs.value,
+    ...dailyLogs.value,
+  }))
+  const recordedDateSet = computed(() => {
+    const dates = new Set<string>()
+    for (const [dateKey, log] of Object.entries(mergedLogsByDate.value)) {
+      if (hasDailyLogRecord(log)) {
+        dates.add(dateKey)
+      }
+    }
+    return dates
+  })
   const currentTargets = computed(() => currentLog.value.targets)
+  const currentWeightKg = computed(() => currentLog.value.weightKg ?? null)
   const entriesByMeal = computed(() => currentLog.value.entriesByMeal)
   const allEntries = computed(() => MEAL_KEYS.flatMap((mealKey) => entriesByMeal.value[mealKey]))
   const totals = computed(() => sumNutritionValues(allEntries.value.map((entry) => entry.nutrition)))
@@ -601,6 +705,101 @@ export const useNutritionStore = defineStore('nutrition', () => {
   function deleteMealEntry(meal: MealKey, entryId: string) {
     const log = ensureDailyLog(selectedDate.value)
     log.entriesByMeal[meal] = log.entriesByMeal[meal].filter((entry) => entry.id !== entryId)
+  }
+
+  function saveQuickMealEntry(input: QuickMealEntryInput) {
+    const log = ensureDailyLog(selectedDate.value)
+    const mealEntries = [...log.entriesByMeal[input.meal]]
+    const id = input.entryId ?? crypto.randomUUID()
+    const calories =
+      input.calories !== null ? roundNumber(input.calories, 0) : roundNumber(calculateCaloriesFromMacros(input), 0)
+    const nextEntry: MealEntry = {
+      id,
+      meal: input.meal,
+      foodId: `quick-${id}`,
+      foodNameSnapshot: input.name.trim(),
+      grams: input.grams && input.grams > 0 ? roundNumber(input.grams, 1) : 0,
+      unit: input.unit ?? 'g',
+      nutrition: {
+        calories,
+        protein: roundNumber(input.protein, 1),
+        carb: roundNumber(input.carb, 1),
+        fat: roundNumber(input.fat, 1),
+      },
+      source: 'quick',
+    }
+    const existingIndex = mealEntries.findIndex((entry) => entry.id === nextEntry.id)
+
+    if (existingIndex >= 0) {
+      mealEntries.splice(existingIndex, 1, nextEntry)
+    } else {
+      mealEntries.unshift(nextEntry)
+    }
+
+    log.entriesByMeal[input.meal] = mealEntries
+  }
+
+  async function copyPreviousDayMeal(meal: MealKey): Promise<number> {
+    const targetDateKey = selectedDate.value
+    const prevDateKey = shiftDateKey(targetDateKey, -1)
+    let prevLog: DailyLog | undefined = mergedLogsByDate.value[prevDateKey]
+
+    if (!prevLog) {
+      const uid = useAuthStore().currentUser?.uid
+
+      if (uid) {
+        const remoteResult = await loadDailyLog(uid, prevDateKey)
+        if (remoteResult && isCurrentUser(uid)) {
+          prevLog = normalizeDailyLog(remoteResult.log, prevDateKey)
+          historyLogs.value = {
+            ...historyLogs.value,
+            [prevDateKey]: prevLog,
+          }
+        }
+      }
+    }
+
+    const sourceEntries = prevLog?.entriesByMeal[meal] ?? []
+    if (!sourceEntries.length || selectedDate.value !== targetDateKey) {
+      return 0
+    }
+
+    const log = ensureDailyLog(targetDateKey)
+    const clonedEntries: MealEntry[] = sourceEntries.map((entry) => ({
+      ...entry,
+      id: crypto.randomUUID(),
+      meal,
+      nutrition: { ...entry.nutrition },
+    }))
+
+    log.entriesByMeal[meal] = [...log.entriesByMeal[meal], ...clonedEntries]
+    return clonedEntries.length
+  }
+
+  function setDailyWeight(weightKg: number | null) {
+    const nextWeight =
+      typeof weightKg === 'number' && Number.isFinite(weightKg) && weightKg > 0 ? roundNumber(weightKg, 1) : null
+    const log = ensureDailyLog(selectedDate.value)
+    log.weightKg = nextWeight
+
+    if (selectedDate.value === todayDateKey() && nextWeight !== null) {
+      profile.value.weightKg = nextWeight
+    }
+  }
+
+  function applyMacroPreset(goal: NutritionGoalPreset): boolean {
+    if (tdee.value === null || !profile.value.weightKg) {
+      return false
+    }
+
+    const preset = calculateMacroPresetTargets(goal, tdee.value, profile.value.weightKg)
+    const targets = ensureDailyLog(selectedDate.value).targets
+    targets.calorieMode = preset.calorieMode
+    targets.customCalories = preset.customCalories
+    targets.proteinGrams = preset.proteinGrams
+    targets.carbGrams = preset.carbGrams
+    targets.fatGrams = preset.fatGrams
+    return true
   }
 
   function saveCustomFood(input: CustomFoodInput) {
@@ -696,7 +895,11 @@ export const useNutritionStore = defineStore('nutrition', () => {
 
   watch(
     selectedDate,
-    (value) => {
+    (value, oldValue) => {
+      if (oldValue && oldValue !== value) {
+        flushPendingDailyLogSave()
+      }
+
       ensureDailyLog(value)
       const uid = useAuthStore().currentUser?.uid
 
@@ -709,7 +912,16 @@ export const useNutritionStore = defineStore('nutrition', () => {
 
   watch(
     currentTargets,
-    (value) => {
+    (value, oldValue) => {
+      if (
+        applyingRemoteDailyLog ||
+        applyingRemoteUserSettings ||
+        value !== oldValue ||
+        dailyLogReadyDate.value !== selectedDate.value
+      ) {
+        return
+      }
+
       globalTargets.value = cloneTargets(value)
     },
     { deep: true },
@@ -725,10 +937,15 @@ export const useNutritionStore = defineStore('nutrition', () => {
     userSettingsError,
     dailyLogLoading,
     dailyLogError,
+    historyLoading,
+    historyError,
     customFoodsLoading,
     customFoodsError,
     customFoods,
+    mergedLogsByDate,
+    recordedDateSet,
     currentTargets,
+    currentWeightKg,
     entriesByMeal,
     mealTotals,
     totals,
@@ -738,7 +955,12 @@ export const useNutritionStore = defineStore('nutrition', () => {
     summaryRows,
     initializeUserDataSync,
     loadDatabase,
+    loadHistoryRange,
     saveMealEntry,
+    saveQuickMealEntry,
+    copyPreviousDayMeal,
+    setDailyWeight,
+    applyMacroPreset,
     deleteMealEntry,
     saveCustomFood,
     deleteCustomFood,

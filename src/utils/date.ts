@@ -21,3 +21,28 @@ export function shiftDateKey(dateKey: string, days: number) {
 
   return formatDateKey(date)
 }
+
+export function buildDateRangeKeys(endDateKey: string, days: number): string[] {
+  if (days <= 0) {
+    return []
+  }
+
+  return Array.from({ length: days }, (_, index) => shiftDateKey(endDateKey, index - (days - 1)))
+}
+
+export function getMonthDateRange(date: Date): { startDate: string; endDate: string } {
+  const year = date.getFullYear()
+  const month = date.getMonth()
+  const start = new Date(year, month, 1)
+  const end = new Date(year, month + 1, 0)
+
+  return {
+    startDate: formatDateKey(start),
+    endDate: formatDateKey(end),
+  }
+}
+
+export function formatShortDateLabel(dateKey: string): string {
+  const parts = dateKey.split('-')
+  return parts.length === 3 ? `${parts[1]}/${parts[2]}` : dateKey
+}

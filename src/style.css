@@ -1,10 +1,11 @@
 :root {
-  color: #1f2937;
+  --ink: #1f2937;
+  color: var(--ink);
   background:
     radial-gradient(circle at top left, rgba(236, 201, 75, 0.14), transparent 24%),
     radial-gradient(circle at top right, rgba(18, 137, 124, 0.18), transparent 28%),
     linear-gradient(180deg, #f4efe3 0%, #f8fafc 26%, #edf2f7 100%);
-  font-family: "Aptos", "Noto Sans TC", "Segoe UI", sans-serif;
+  font-family: 'Aptos', 'Noto Sans TC', 'Segoe UI', sans-serif;
   line-height: 1.5;
   font-weight: 400;
   font-synthesis: none;
@@ -68,7 +69,7 @@ select {
 
 .panel-heading h2 {
   margin: 0;
-  font-family: "Georgia", "Times New Roman", serif;
+  font-family: 'Georgia', 'Times New Roman', serif;
   letter-spacing: -0.02em;
 }
 
@@ -239,6 +240,26 @@ select {
 
 .preview-descriptions .el-descriptions__table {
   width: 100%;
+}
+
+.el-date-table-cell.has-record-cell {
+  position: relative;
+}
+
+.date-record-dot {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.el-date-table td.current .date-record-dot {
+  background: #ffffff;
 }
 
 @media (max-width: 1120px) {

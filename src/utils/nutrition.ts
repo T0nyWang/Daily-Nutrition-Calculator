@@ -3,13 +3,17 @@ import type {
   CustomFoodInput,
   DailyLog,
   DailyTargets,
+  DailyTrendPoint,
   FoodReference,
   MealEntry,
   MealKey,
+  NutritionGoalPreset,
   NutritionValues,
   SummaryRow,
+  TrendSummary,
   UserProfile,
 } from '../types/nutrition'
+import { formatShortDateLabel } from './date'
 
 export function roundNumber(value: number, digits = 1) {
   const factor = 10 ** digits
@@ -103,6 +107,7 @@ export function createDailyLog(date: string, targets: DailyTargets): DailyLog {
     date,
     targets: cloneTargets(targets),
     entriesByMeal: createEmptyEntriesByMeal(),
+    weightKg: null,
   }
 }
 
@@ -135,7 +140,11 @@ export function getMealTotals(entriesByMeal: Record<MealKey, MealEntry[]>) {
   )
 }
 
-export function getSummaryRows(targets: DailyTargets, totals: NutritionValues, calorieTarget: number | null): SummaryRow[] {
+export function getSummaryRows(
+  targets: DailyTargets,
+  totals: NutritionValues,
+  calorieTarget: number | null,
+): SummaryRow[] {
   return [
     {
       key: 'calories',
@@ -172,6 +181,126 @@ export function getSummaryRows(targets: DailyTargets, totals: NutritionValues, c
   ]
 }
 
+export function calculateMacroPresetTargets(goal: NutritionGoalPreset, tdee: number, weightKg: number): DailyTargets {
+  if (goal === 'cut') {
+    const customCalories = Math.max(1200, roundNumber(tdee - 300, 0))
+    const proteinGrams = roundNumber(weightKg * 2.0, 0)
+    const fatGrams = roundNumber(weightKg * 0.8, 0)
+    const carbGrams = Math.max(0, roundNumber((customCalories - proteinGrams * 4 - fatGrams * 9) / 4, 0))
+
+    return {
+      calorieMode: 'custom',
+      customCalories,
+      proteinGrams,
+      carbGrams,
+      fatGrams,
+    }
+  }
+
+  if (goal === 'bulk') {
+    const customCalories = roundNumber(tdee + 250, 0)
+    const proteinGrams = roundNumber(weightKg * 1.8, 0)
+    const fatGrams = roundNumber(weightKg * 0.9, 0)
+    const carbGrams = Math.max(0, roundNumber((customCalories - proteinGrams * 4 - fatGrams * 9) / 4, 0))
+
+    return {
+      calorieMode: 'custom',
+      customCalories,
+      proteinGrams,
+      carbGrams,
+      fatGrams,
+    }
+  }
+
+  const proteinGrams = roundNumber(weightKg * 1.6, 0)
+  const fatGrams = roundNumber(weightKg * 0.9, 0)
+  const carbGrams = Math.max(0, roundNumber((tdee - proteinGrams * 4 - fatGrams * 9) / 4, 0))
+
+  return {
+    calorieMode: 'tdee',
+    customCalories: roundNumber(tdee, 0),
+    proteinGrams,
+    carbGrams,
+    fatGrams,
+  }
+}
+
+export function hasMealEntries(log: DailyLog | undefined): boolean {
+  return Boolean(log && MEAL_KEYS.some((key) => log.entriesByMeal[key].length > 0))
+}
+
+export function hasDailyLogRecord(log: DailyLog | undefined): boolean {
+  return hasMealEntries(log) || (typeof log?.weightKg === 'number' && log.weightKg > 0)
+}
+
+export function buildTrendData(
+  dateKeys: string[],
+  logsByDate: Record<string, DailyLog>,
+  fallbackTdee: number | null,
+): { points: DailyTrendPoint[]; summary: TrendSummary } {
+  const points: DailyTrendPoint[] = dateKeys.map((date) => {
+    const log = logsByDate[date]
+    const entries = log ? MEAL_KEYS.flatMap((key) => log.entriesByMeal[key]) : []
+    const totals = sumNutritionValues(entries.map((entry) => entry.nutrition))
+    const hasMeals = entries.length > 0
+    const weightKg =
+      typeof log?.weightKg === 'number' && Number.isFinite(log.weightKg) && log.weightKg > 0
+        ? roundNumber(log.weightKg, 1)
+        : null
+    const calorieTarget = log
+      ? log.targets.calorieMode === 'custom'
+        ? (log.targets.customCalories ?? 0)
+        : fallbackTdee
+      : fallbackTdee
+
+    return {
+      date,
+      label: formatShortDateLabel(date),
+      hasRecord: hasMeals || weightKg !== null,
+      hasMeals,
+      calories: totals.calories,
+      calorieTarget,
+      protein: totals.protein,
+      carb: totals.carb,
+      fat: totals.fat,
+      weightKg,
+    }
+  })
+
+  const recordedDays = points.filter((point) => point.hasRecord).length
+  const mealPoints = points.filter((point) => point.hasMeals)
+  const mealDays = mealPoints.length
+  const averageCalories =
+    mealDays === 0 ? null : roundNumber(mealPoints.reduce((sum, point) => sum + point.calories, 0) / mealDays, 0)
+  const calorieGoalHitDays = mealPoints.filter(
+    (point) =>
+      point.calorieTarget !== null &&
+      point.calorieTarget > 0 &&
+      Math.abs(point.calories - point.calorieTarget) / point.calorieTarget <= 0.1,
+  ).length
+  const weightPoints = points.filter(
+    (point): point is DailyTrendPoint & { weightKg: number } => point.weightKg !== null,
+  )
+  const latestWeightKg = weightPoints.length > 0 ? weightPoints[weightPoints.length - 1].weightKg : null
+  const weightChangeKg =
+    weightPoints.length >= 2
+      ? roundNumber(weightPoints[weightPoints.length - 1].weightKg - weightPoints[0].weightKg, 1)
+      : null
+
+  return {
+    points,
+    summary: {
+      totalDays: points.length,
+      recordedDays,
+      mealDays,
+      averageCalories,
+      calorieGoalHitDays,
+      latestWeightKg,
+      weightChangeKg,
+    },
+  }
+}
+
 export function normalizeCustomFood(input: CustomFoodInput): FoodReference {
   const referenceGrams = input.referenceGrams
   const calories = input.calories ?? calculateCaloriesFromMacros(input)
@@ -193,6 +322,8 @@ export function normalizeCustomFood(input: CustomFoodInput): FoodReference {
       fat: roundNumber(input.fat * scale, 1),
     },
     per100Unit: input.referenceUnit,
-    searchText: normalizeFoodSearch([input.name, input.alias, input.description, input.category].filter(Boolean).join(' ')),
+    searchText: normalizeFoodSearch(
+      [input.name, input.alias, input.description, input.category].filter(Boolean).join(' '),
+    ),
   }
 }

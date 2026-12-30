@@ -1,7 +1,8 @@
 export type Sex = 'male' | 'female'
 export type ActivityLevel = 'sedentary' | 'light' | 'moderate' | 'active' | 'veryActive'
 export type CalorieMode = 'tdee' | 'custom'
-export type FoodSource = 'database' | 'custom'
+export type FoodSource = 'database' | 'custom' | 'quick'
+export type NutritionGoalPreset = 'cut' | 'maintain' | 'bulk'
 export type MealKey = 'breakfast' | 'lunch' | 'dinner' | 'snack' | 'lateNight'
 export type MeasurementUnit = 'g' | 'ml'
 
@@ -57,6 +58,7 @@ export interface DailyLog {
   date: string
   targets: DailyTargets
   entriesByMeal: Record<MealKey, MealEntry[]>
+  weightKg?: number | null
 }
 
 export interface MealDefinition {
@@ -85,4 +87,39 @@ export interface CustomFoodInput {
   carb: number
   fat: number
   calories: number | null
+}
+
+export interface QuickMealEntryInput {
+  entryId?: string
+  meal: MealKey
+  name: string
+  grams?: number | null
+  unit?: MeasurementUnit
+  protein: number
+  carb: number
+  fat: number
+  calories: number | null
+}
+
+export interface DailyTrendPoint {
+  date: string
+  label: string
+  hasRecord: boolean
+  hasMeals: boolean
+  calories: number
+  calorieTarget: number | null
+  protein: number
+  carb: number
+  fat: number
+  weightKg: number | null
+}
+
+export interface TrendSummary {
+  totalDays: number
+  recordedDays: number
+  mealDays: number
+  averageCalories: number | null
+  calorieGoalHitDays: number
+  latestWeightKg: number | null
+  weightChangeKg: number | null
 }

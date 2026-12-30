@@ -12,6 +12,7 @@ import HeroPanel from '../components/nutrition/HeroPanel.vue'
 import MealsPanel from '../components/nutrition/MealsPanel.vue'
 import ProfilePanel from '../components/nutrition/ProfilePanel.vue'
 import SummaryPanel from '../components/nutrition/SummaryPanel.vue'
+import TrendPanel from '../components/nutrition/TrendPanel.vue'
 import { useAuthStore, useNutritionStore } from '../stores'
 import type { FoodReference, FoodSource, MealEntry, MealKey } from '../types/nutrition'
 
@@ -32,14 +33,8 @@ interface DeleteConfirmDialogExpose {
 const authStore = useAuthStore()
 const nutritionStore = useNutritionStore()
 const { authLoading, isAuthenticated } = storeToRefs(authStore)
-const {
-  customFoodsError,
-  customFoodsLoading,
-  dailyLogError,
-  dailyLogLoading,
-  userSettingsError,
-  userSettingsLoading,
-} = storeToRefs(nutritionStore)
+const { customFoodsError, customFoodsLoading, dailyLogError, dailyLogLoading, userSettingsError, userSettingsLoading } =
+  storeToRefs(nutritionStore)
 const entryDialogRef = ref<EntryDialogExpose>()
 const customFoodDialogRef = ref<CustomFoodDialogExpose>()
 const deleteConfirmDialogRef = ref<DeleteConfirmDialogExpose>()
@@ -92,9 +87,7 @@ function handleDeleteCustomFood(food: FoodReference) {
 
     <el-alert
       v-if="userSettingsLoading || customFoodsLoading || dailyLogLoading"
-      :title="
-        userSettingsLoading ? '正在同步帳號設定' : customFoodsLoading ? '正在同步自訂食物' : '正在同步每日紀錄'
-      "
+      :title="userSettingsLoading ? '正在同步帳號設定' : customFoodsLoading ? '正在同步自訂食物' : '正在同步每日紀錄'"
       type="info"
       :closable="false"
       show-icon
@@ -115,14 +108,11 @@ function handleDeleteCustomFood(food: FoodReference) {
       <DailyTargetsPanel />
     </section>
 
-    <MealsPanel
-      @create-entry="handleCreateEntry"
-      @edit-entry="handleEditEntry"
-      @delete-entry="handleDeleteEntry"
-    />
+    <MealsPanel @create-entry="handleCreateEntry" @edit-entry="handleEditEntry" @delete-entry="handleDeleteEntry" />
 
     <section class="panel-grid bottom-grid">
       <SummaryPanel />
+      <TrendPanel />
       <CustomFoodsPanel
         @create-custom-food="handleCreateCustomFood"
         @edit-custom-food="handleEditCustomFood"
